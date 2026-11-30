@@ -1,0 +1,55 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: telemetry, POSTGRES_PASSWORD: telemetry, POSTGRES_DB: telemetry }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U telemetry" --health-interval 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet -tags integration ./...
+      - run: go test -race -tags integration ./test/...
+        env:
+          DATABASE_URL: postgres://telemetry:telemetry@localhost:5432/telemetry?sslmode=disable
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: github.ref == 'refs/heads/main'
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: ${{ github.ref == 'refs/heads/main' }}
+          tags: ghcr.io/${{ github.repository }}:latest,ghcr.io/${{ github.repository }}:${{ github.sha }}
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy via SSH
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          KEY: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          if [ -z "$HOST" ]; then echo "DEPLOY_HOST not set, skipping"; exit 0; fi
+          install -m 600 /dev/null key && printf '%s\n' "$KEY" > key
+          scp -i key -o StrictHostKeyChecking=accept-new docker-compose.yml "$USER@$HOST:~/telemetry/docker-compose.yml"
+          ssh -i key "$USER@$HOST" "cd ~/telemetry && API_IMAGE=ghcr.io/${{ github.repository }}:${{ github.sha }} docker compose pull api && API_IMAGE=ghcr.io/${{ github.repository }}:${{ github.sha }} docker compose up -d"

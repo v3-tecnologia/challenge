@@ -1,0 +1,234 @@
+openapi: 3.0.3
+info:
+  title: Telemetry API
+  version: 1.0.0
+  description: |
+    Recebe dados de giroscópio, GPS e fotos enviados pelo celular do motorista.
+    As escritas são assíncronas: o servidor valida, publica na fila e responde 202.
+    A leitura é feita depois, pelos endpoints GET.
+paths:
+  /telemetry/gyroscope:
+    post:
+      summary: Envia uma leitura de giroscópio
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GyroscopeRequest' }
+      responses:
+        '202': { $ref: '#/components/responses/Accepted' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    get:
+      summary: Lista leituras de giroscópio (mais recentes primeiro)
+      parameters:
+        - $ref: '#/components/parameters/DeviceID'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Lista de leituras
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Gyroscope' }
+        '400': { $ref: '#/components/responses/Invalid' }
+  /telemetry/gps:
+    post:
+      summary: Envia uma posição GPS
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GPSRequest' }
+      responses:
+        '202': { $ref: '#/components/responses/Accepted' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    get:
+      summary: Lista posições GPS (mais recentes primeiro)
+      parameters:
+        - $ref: '#/components/parameters/DeviceID'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Lista de posições
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/GPS' }
+        '400': { $ref: '#/components/responses/Invalid' }
+  /telemetry/photo:
+    post:
+      summary: Envia uma foto
+      description: JPEG ou PNG, até 5 MiB, codificada em base64.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PhotoRequest' }
+      responses:
+        '202': { $ref: '#/components/responses/Accepted' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    get:
+      summary: Lista fotos (metadados e resultado do reconhecimento)
+      parameters:
+        - $ref: '#/components/parameters/DeviceID'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Lista de fotos
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Photo' }
+        '400': { $ref: '#/components/responses/Invalid' }
+  /telemetry/photo/{id}:
+    get:
+      summary: Baixa a imagem
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '200':
+          description: Bytes da imagem
+          content:
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '404':
+          description: Foto não encontrada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /healthz:
+    get:
+      summary: Verifica se o processo está de pé
+      responses:
+        '200': { description: OK }
+  /metrics:
+    get:
+      summary: Métricas no formato Prometheus
+      responses:
+        '200':
+          description: Métricas
+          content:
+            text/plain: { schema: { type: string } }
+components:
+  parameters:
+    DeviceID:
+      name: device_id
+      in: query
+      schema: { type: string }
+    From:
+      name: from
+      in: query
+      description: Início do período (RFC 3339)
+      schema: { type: string, format: date-time }
+    To:
+      name: to
+      in: query
+      description: Fim do período (RFC 3339)
+      schema: { type: string, format: date-time }
+    Limit:
+      name: limit
+      in: query
+      description: Padrão 100, máximo 1000
+      schema: { type: integer, minimum: 1, maximum: 1000 }
+  responses:
+    Accepted:
+      description: Aceito e enviado para a fila
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              status: { type: string, example: accepted }
+    Invalid:
+      description: Dados ausentes ou inválidos
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TooLarge:
+      description: Corpo maior que 8 MiB
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unavailable:
+      description: Fila indisponível. Tente novamente (cabeçalho Retry-After)
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+        details: { type: array, items: { type: string } }
+    GyroscopeRequest:
+      type: object
+      required: [device_id, x, y, z, timestamp]
+      properties:
+        device_id: { type: string, example: "AA:BB:CC:DD:EE:FF" }
+        x: { type: number }
+        y: { type: number }
+        z: { type: number }
+        timestamp: { type: string, format: date-time }
+    GPSRequest:
+      type: object
+      required: [device_id, latitude, longitude, timestamp]
+      properties:
+        device_id: { type: string }
+        latitude: { type: number, minimum: -90, maximum: 90 }
+        longitude: { type: number, minimum: -180, maximum: 180 }
+        timestamp: { type: string, format: date-time }
+    PhotoRequest:
+      type: object
+      required: [device_id, photo, timestamp]
+      properties:
+        device_id: { type: string }
+        photo: { type: string, format: byte, description: Imagem em base64 }
+        timestamp: { type: string, format: date-time }
+    Gyroscope:
+      allOf:
+        - { $ref: '#/components/schemas/GyroscopeRequest' }
+        - type: object
+          properties:
+            id: { type: integer, format: int64 }
+    GPS:
+      allOf:
+        - { $ref: '#/components/schemas/GPSRequest' }
+        - type: object
+          properties:
+            id: { type: integer, format: int64 }
+    Photo:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        device_id: { type: string }
+        content_type: { type: string, example: image/jpeg }
+        size: { type: integer, format: int64 }
+        timestamp: { type: string, format: date-time }
+        analysis: { $ref: '#/components/schemas/Analysis' }
+    Analysis:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [pending, analyzed, no_face, no_reference, unavailable]
+        recognized: { type: boolean, nullable: true }
+        similarity: { type: number, nullable: true }
+        matched_photo_id: { type: integer, format: int64, nullable: true }

@@ -1,0 +1,48 @@
+groups:
+  - name: telemetry
+    rules:
+      - alert: ApiDown
+        expr: up{job="api"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: API fora do ar
+          description: O Prometheus não consegue ler /metrics da API há 1 minuto.
+
+      - alert: HighErrorRate
+        expr: sum(rate(telemetry_http_requests_total{status=~"5.."}[5m])) / sum(rate(telemetry_http_requests_total[5m])) > 0.05
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: Mais de 5% das requisições estão falhando (5xx)
+          description: Verifique o banco e o NATS. 503 indica fila indisponível.
+
+      - alert: HighLatency
+        expr: histogram_quantile(0.95, sum by (le) (rate(telemetry_http_request_duration_seconds_bucket[5m]))) > 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: p95 de latência acima de 1s
+
+      - alert: MessagesInDeadLetterQueue
+        expr: increase(telemetry_queue_messages_total{outcome="dlq"}[5m]) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "Mensagens indo para a DLQ na fila {{ $labels.queue }}"
+          description: Veja o cabeçalho X-Error da mensagem no stream TELEMETRY_DLQ.
+
+      - alert: FrequentRetries
+        expr: sum by (queue) (rate(telemetry_queue_messages_total{outcome="retry"}[5m])) > 0.5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Muitas retentativas na fila {{ $labels.queue }}"
+          description: Provável instabilidade no banco ou no Rekognition.
+
+      - alert: QueueBacklog
+        expr: sum by (stream_name) (jetstream_consumer_num_pending) > 1000
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Fila {{ $labels.stream_name }} acumulando mensagens"
+          description: Os consumidores não estão dando conta. Aumente QUEUE_WORKERS ou as instâncias.
